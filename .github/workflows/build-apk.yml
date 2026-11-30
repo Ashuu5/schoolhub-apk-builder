@@ -1,0 +1,151 @@
+name: Build School APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      portal_url:
+        description: 'Main Portal URL (e.g. https://your-app.vercel.app)'
+        required: true
+      school_slug:
+        description: 'School Code / Slug (e.g. alfajar)'
+        required: true
+      school_name:
+        description: 'School Name (Optional - empty chhorein to auto fetch hoga)'
+        required: false
+        default: ''
+      logo_url:
+        description: 'Logo Image URL (Optional - empty chhorein to school ka saved logo use hoga)'
+        required: false
+        default: ''
+      package_id:
+        description: 'Package ID (Optional - e.g. com.schoolhub.alfajar)'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Pillow for Logo Icons
+        run: python3 -m pip install pillow
+
+      - name: Fetch School Name, Logo & Generate Resources
+        env:
+          PORTAL_URL: ${{ github.event.inputs.portal_url }}
+          SCHOOL_SLUG: ${{ github.event.inputs.school_slug }}
+          INPUT_NAME: ${{ github.event.inputs.school_name }}
+          INPUT_LOGO: ${{ github.event.inputs.logo_url }}
+          INPUT_PKG: ${{ github.event.inputs.package_id }}
+        run: |
+          python3 - << 'EOF'
+          import os, re, json, base64, io, urllib.request
+          from xml.sax.saxutils import escape
+          from PIL import Image
+
+          portal = os.environ['PORTAL_URL'].strip().rstrip('/')
+          slug = os.environ['SCHOOL_SLUG'].strip().lower()
+          name = os.environ['INPUT_NAME'].strip()
+          logo_url = os.environ['INPUT_LOGO'].strip()
+          pkg = os.environ['INPUT_PKG'].strip()
+
+          if not pkg:
+              clean_slug = re.sub(r'[^a-z0-9]', '', slug) or 'school'
+              if clean_slug[0].isdigit():
+                  clean_slug = 's' + clean_slug
+              pkg = f"com.schoolhub.{clean_slug}"
+
+          api_data = {}
+          try:
+              req = urllib.request.Request(f"{portal}/api/school?school={slug}", headers={'User-Agent': 'Mozilla/5.0'})
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  api_data = json.loads(r.read().decode('utf-8'))
+          except Exception as e:
+              print("API fetch warning:", e)
+
+          if not name:
+              name = api_data.get('name') or f"School {slug}"
+
+          img_bytes = None
+          if logo_url:
+              req = urllib.request.Request(logo_url, headers={'User-Agent': 'Mozilla/5.0'})
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  img_bytes = r.read()
+          elif api_data.get('logo', '').startswith('data:image'):
+              b64 = api_data['logo'].split(',', 1)[1]
+              img_bytes = base64.b64decode(b64)
+          else:
+              try:
+                  req = urllib.request.Request(f"{portal}/icon-512.png", headers={'User-Agent': 'Mozilla/5.0'})
+                  with urllib.request.urlopen(req, timeout=20) as r:
+                      img_bytes = r.read()
+              except Exception:
+                  pass
+
+          if img_bytes:
+              im = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
+          else:
+              im = Image.new("RGBA", (512, 512), (25, 71, 47, 255))
+
+          sizes = {
+              'mipmap-mdpi': 48,
+              'mipmap-hdpi': 72,
+              'mipmap-xhdpi': 96,
+              'mipmap-xxhdpi': 144,
+              'mipmap-xxxhdpi': 192,
+          }
+          for folder, sz in sizes.items():
+              d = f"app/src/main/res/{folder}"
+              os.makedirs(d, exist_ok=True)
+              resized = im.resize((sz, sz), Image.Resampling.LANCZOS)
+              resized.save(f"{d}/ic_launcher.png", "PNG")
+
+          os.makedirs("app/src/main/res/values", exist_ok=True)
+          start_url = f"{portal}/?school={slug}"
+          strings_xml = f'''<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">{escape(name)}</string>
+              <string name="portal_url">{escape(start_url)}</string>
+          </resources>
+          '''
+          with open("app/src/main/res/values/strings.xml", "w", encoding="utf-8") as f:
+              f.write(strings_xml)
+
+          with open(os.environ['GITHUB_ENV'], 'a') as envf:
+              envf.write(f"FINAL_PKG={pkg}\n")
+              envf.write(f"FINAL_SLUG={slug}\n")
+          print(f"Configured: Name={name}, URL={start_url}, Pkg={pkg}")
+          EOF
+
+      - name: Generate Release Keystore
+        run: |
+          keytool -genkeypair -v -keystore app/release.keystore \
+            -alias schoolhub -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass schoolhub123 -keypass schoolhub123 \
+            -dname "CN=SchoolHub, O=SchoolHub, C=PK"
+
+      - name: Setup Gradle & Build Signed APK
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Assemble Release APK
+        run: gradle assembleRelease -PAPP_ID="${{ env.FINAL_PKG }}"
+
+      - name: Rename APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "${{ env.FINAL_SLUG }}-school.apk"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.FINAL_SLUG }}-apk
+          path: ${{ env.FINAL_SLUG }}-school.apk
