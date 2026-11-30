@@ -22,6 +22,9 @@ on:
         required: false
         default: ''
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -35,8 +38,8 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install Pillow for Logo Icons
-        run: python3 -m pip install --break-system-packages pillow
+      - name: Install Pillow & QRCode
+        run: python3 -m pip install --break-system-packages pillow qrcode
 
       - name: Fetch School Name, Logo & Generate Resources
         env:
@@ -57,7 +60,7 @@ jobs:
           parsed = urllib.parse.urlparse(raw_portal)
           portal = f"{parsed.scheme}://{parsed.netloc}"
 
-          slug = os.environ['SCHOOL_SLUG'].strip().lower()
+          slug = re.sub(r'[^a-z0-9-]', '-', os.environ['SCHOOL_SLUG'].strip().lower()).strip('-') or 'school'
           name = os.environ['INPUT_NAME'].strip()
           logo_url = os.environ['INPUT_LOGO'].strip()
           pkg = os.environ['INPUT_PKG'].strip()
@@ -164,8 +167,43 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk "${{ env.FINAL_SLUG }}-school.apk"
 
-      - name: Upload APK Artifact
+      - name: Generate QR Code & Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SLUG: ${{ env.FINAL_SLUG }}
+        run: |
+          TAG="school-${SLUG}"
+          APK="${SLUG}-school.apk"
+          QR="${SLUG}-qr.png"
+          DIRECT_URL="https://github.com/${REPO}/releases/download/${TAG}/${APK}"
+          export DIRECT_URL QR
+
+          python3 - << 'EOF'
+          import os, qrcode
+          qr = qrcode.QRCode(box_size=12, border=4)
+          qr.add_data(os.environ['DIRECT_URL'])
+          qr.make(fit=True)
+          img = qr.make_image(fill_color="black", back_color="white")
+          img.save(os.environ['QR'])
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$QR" --clobber
+          else
+            gh release create "$TAG" "$APK" "$QR" --title "School App (${SLUG})" --notes "Direct APK Download: ${DIRECT_URL}"
+          fi
+
+          {
+            echo "### ✅ APK & QR Code Ready!"
+            echo "- **Direct APK Download Link:** ${DIRECT_URL}"
+            echo "- **QR Code File:** \`${QR}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK & QR Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.FINAL_SLUG }}-apk
-          path: ${{ env.FINAL_SLUG }}-school.apk
+          name: ${{ env.FINAL_SLUG }}-apk-and-qr
+          path: |
+            ${{ env.FINAL_SLUG }}-school.apk
+            ${{ env.FINAL_SLUG }}-qr.png
