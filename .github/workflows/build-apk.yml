@@ -4,17 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       portal_url:
-        description: 'Main Portal URL (e.g. https://your-app.vercel.app)'
+        description: 'Live Website / Domain URL (e.g. https://your-app.vercel.app ya https://yourdomain.com)'
         required: true
       school_slug:
-        description: 'School Code / Slug (e.g. alfajar)'
+        description: 'School Code / Slug (e.g. default, alfajar)'
         required: true
       school_name:
-        description: 'School Name (Optional - empty chhorein to auto fetch hoga)'
+        description: 'School Name (Optional - khali chhorein to auto fetch hoga)'
         required: false
         default: ''
       logo_url:
-        description: 'Logo Image URL (Optional - empty chhorein to school ka saved logo use hoga)'
+        description: 'Logo Image URL (Optional - khali chhorein to school ka saved logo use hoga)'
         required: false
         default: ''
       package_id:
@@ -144,7 +144,8 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a') as envf:
               envf.write(f"FINAL_PKG={pkg}\n")
               envf.write(f"FINAL_SLUG={slug}\n")
-          print(f"Configured: Name={name}, URL={start_url}, Pkg={pkg}")
+              envf.write(f"PORTAL_BASE={portal}\n")
+          print(f"Configured: Name={name}, URL={start_url}, Pkg={pkg}, Base={portal}")
           EOF
 
       - name: Generate Release Keystore
@@ -172,17 +173,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           SLUG: ${{ env.FINAL_SLUG }}
+          PORTAL_BASE: ${{ env.PORTAL_BASE }}
         run: |
           TAG="school-${SLUG}"
           APK="${SLUG}-school.apk"
           QR="${SLUG}-qr.png"
           DIRECT_URL="https://github.com/${REPO}/releases/download/${TAG}/${APK}"
-          export DIRECT_URL QR
+          QR_URL="${PORTAL_BASE}/api/apk/${SLUG}"
+          export QR_URL QR
 
           python3 - << 'EOF'
           import os, qrcode
           qr = qrcode.QRCode(box_size=12, border=4)
-          qr.add_data(os.environ['DIRECT_URL'])
+          qr.add_data(os.environ['QR_URL'])
           qr.make(fit=True)
           img = qr.make_image(fill_color="black", back_color="white")
           img.save(os.environ['QR'])
@@ -191,13 +194,14 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$QR" --clobber
           else
-            gh release create "$TAG" "$APK" "$QR" --title "School App (${SLUG})" --notes "Direct APK Download: ${DIRECT_URL}"
+            gh release create "$TAG" "$APK" "$QR" --title "School App (${SLUG})" --notes "Download via: ${QR_URL}"
           fi
 
           {
-            echo "### ✅ APK & QR Code Ready!"
-            echo "- **Direct APK Download Link:** ${DIRECT_URL}"
-            echo "- **QR Code File:** \`${QR}\`"
+            echo "### ✅ APK & Branded QR Code Ready!"
+            echo "- **Branded QR Link (Phone par yeh dikhega):** ${QR_URL}"
+            echo "- **GitHub Direct File:** ${DIRECT_URL}"
+            echo "- **QR Code Image:** \`${QR}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK & QR Artifact
