@@ -36,7 +36,7 @@ jobs:
           java-version: '17'
 
       - name: Install Pillow for Logo Icons
-        run: python3 -m pip install pillow
+        run: python3 -m pip install --break-system-packages pillow
 
       - name: Fetch School Name, Logo & Generate Resources
         env:
