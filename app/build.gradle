@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.schoolhub.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId project.findProperty('APP_ID') ?: 'com.schoolhub.app'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("KEYSTORE_PATH") ?: "release.keystore")
+            storePassword System.getenv("KEYSTORE_PASS") ?: "schoolhub123"
+            keyAlias System.getenv("KEY_ALIAS") ?: "schoolhub"
+            keyPassword System.getenv("KEY_PASS") ?: "schoolhub123"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
