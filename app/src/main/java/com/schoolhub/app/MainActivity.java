@@ -3,11 +3,15 @@ package com.schoolhub.app;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -21,16 +25,28 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQ = 1001;
+    private static final int NOTIF_PERM_REQ = 1002;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(Color.parseColor("#19472F"));
 
+        AlertJobService.ensureChannel(this);
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, NOTIF_PERM_REQ);
+            }
+        }
+
         webView = new WebView(this);
         setContentView(webView);
 
         String portalUrl = getString(R.string.portal_url);
+        String openUrl = getIntent() != null ? getIntent().getStringExtra("open_url") : null;
+        if (openUrl != null && !openUrl.trim().isEmpty()) {
+            portalUrl = openUrl.trim();
+        }
         final String portalHost = Uri.parse(portalUrl).getHost();
 
         WebSettings ws = webView.getSettings();
@@ -44,6 +60,8 @@ public class MainActivity extends Activity {
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+
+        webView.addJavascriptInterface(new AndroidBridge(), "Android");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -92,7 +110,39 @@ public class MainActivity extends Activity {
             }
         });
 
+        SharedPreferences sp = getSharedPreferences("sf_push", MODE_PRIVATE);
+        if (!sp.getString("role", "").isEmpty()) {
+            AlertJobService.schedule(this);
+        }
+
         webView.loadUrl(portalUrl);
+    }
+
+    public class AndroidBridge {
+        @JavascriptInterface
+        public void registerPush(String role, String schoolSlug, String userKey) {
+            String rawPortal = getString(R.string.portal_url);
+            Uri u = Uri.parse(rawPortal);
+            String baseUrl = u.getScheme() + "://" + u.getAuthority();
+            getSharedPreferences("sf_push", MODE_PRIVATE).edit()
+                .putString("base_url", baseUrl)
+                .putString("role", role != null ? role : "")
+                .putString("school_slug", schoolSlug != null ? schoolSlug : "default")
+                .putString("user_key", userKey != null ? userKey : "")
+                .apply();
+            AlertJobService.schedule(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void showNotification(String title, String body) {
+            AlertJobService.showSystemNotification(
+                MainActivity.this,
+                title != null ? title : "SchoolField",
+                body != null ? body : "",
+                getString(R.string.portal_url),
+                (int) (System.currentTimeMillis() & 0x7fffffff)
+            );
+        }
     }
 
     @Override
