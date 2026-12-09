@@ -2,6 +2,7 @@ package com.schoolhub.app;
 
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -10,6 +11,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
@@ -20,6 +26,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 
 public class MainActivity extends Activity {
     private WebView webView;
@@ -33,10 +42,8 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.parseColor("#19472F"));
 
         AlertJobService.ensureChannel(this);
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, NOTIF_PERM_REQ);
-            }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, NOTIF_PERM_REQ);
         }
 
         webView = new WebView(this);
@@ -44,9 +51,7 @@ public class MainActivity extends Activity {
 
         String portalUrl = getString(R.string.portal_url);
         String openUrl = getIntent() != null ? getIntent().getStringExtra("open_url") : null;
-        if (openUrl != null && !openUrl.trim().isEmpty()) {
-            portalUrl = openUrl.trim();
-        }
+        if (openUrl != null && !openUrl.trim().isEmpty()) portalUrl = openUrl.trim();
         final String portalHost = Uri.parse(portalUrl).getHost();
 
         WebSettings ws = webView.getSettings();
@@ -87,10 +92,18 @@ public class MainActivity extends Activity {
                 if (filePathCallback != null) filePathCallback.onReceiveValue(null);
                 filePathCallback = cb;
                 try {
-                    startActivityForResult(params.createIntent(), FILE_CHOOSER_REQ);
+                    Intent i = params.createIntent();
+                    startActivityForResult(i, FILE_CHOOSER_REQ);
                 } catch (Exception e) {
-                    filePathCallback = null;
-                    return false;
+                    try {
+                        Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                        fallback.setType("*/*");
+                        startActivityForResult(Intent.createChooser(fallback, "Select File"), FILE_CHOOSER_REQ);
+                    } catch (Exception ex) {
+                        filePathCallback = null;
+                        return false;
+                    }
                 }
                 return true;
             }
@@ -105,8 +118,15 @@ public class MainActivity extends Activity {
                 DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
                 if (dm != null) dm.enqueue(req);
                 Toast.makeText(this, "Downloading " + fileName, Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, "Open in browser to download this file", Toast.LENGTH_SHORT).show();
+            } else if (url != null && url.startsWith("data:")) {
+                String fn = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                saveBase64ToDownloads(fn, mimetype != null ? mimetype : "application/octet-stream", url);
+            } else if (url != null && url.startsWith("blob:")) {
+                String fn = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                String safeFn = fn.replace("'", "");
+                String safeMime = (mimetype != null ? mimetype : "application/octet-stream").replace("'", "");
+                String js = "(function(){fetch('" + url.replace("'", "") + "').then(function(r){return r.blob();}).then(function(b){var fr=new FileReader();fr.onloadend=function(){window.Android.saveBase64File('" + safeFn + "',b.type||'" + safeMime + "',fr.result);};fr.readAsDataURL(b);});})();";
+                webView.evaluateJavascript(js, null);
             }
         });
 
@@ -116,6 +136,37 @@ public class MainActivity extends Activity {
         }
 
         webView.loadUrl(portalUrl);
+    }
+
+    private void saveBase64ToDownloads(String fileName, String mimeType, String dataUrl) {
+        try {
+            String clean = dataUrl.contains(",") ? dataUrl.substring(dataUrl.indexOf(",") + 1) : dataUrl;
+            byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
+            if (fileName == null || fileName.trim().isEmpty()) fileName = "SchoolField_" + System.currentTimeMillis();
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                cv.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri != null) {
+                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                        if (os != null) os.write(bytes);
+                    }
+                }
+            } else {
+                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                if (!dir.exists()) dir.mkdirs();
+                File out = new File(dir, fileName);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(bytes);
+                }
+            }
+            final String savedName = fileName;
+            runOnUiThread(() -> Toast.makeText(this, "Saved to Downloads: " + savedName, Toast.LENGTH_LONG).show());
+        } catch (Exception e) {
+            runOnUiThread(() -> Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+        }
     }
 
     public class AndroidBridge {
@@ -142,6 +193,55 @@ public class MainActivity extends Activity {
                 getString(R.string.portal_url),
                 (int) (System.currentTimeMillis() & 0x7fffffff)
             );
+        }
+
+        @JavascriptInterface
+        public void saveBase64File(String fileName, String mimeType, String dataUrl) {
+            saveBase64ToDownloads(fileName, mimeType != null ? mimeType : "application/octet-stream", dataUrl);
+        }
+
+        @JavascriptInterface
+        public void printPage(final String jobName) {
+            runOnUiThread(() -> {
+                try {
+                    PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                    if (pm != null && webView != null) {
+                        String title = (jobName != null && !jobName.trim().isEmpty()) ? jobName : getString(R.string.app_name);
+                        PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter(title);
+                        pm.print(title, adapter, new PrintAttributes.Builder().build());
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Print error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void shareImage(String dataUrl, String caption) {
+            try {
+                String clean = dataUrl.contains(",") ? dataUrl.substring(dataUrl.indexOf(",") + 1) : dataUrl;
+                byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Images.Media.DISPLAY_NAME, "SchoolField_" + System.currentTimeMillis() + ".png");
+                cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                if (Build.VERSION.SDK_INT >= 29) {
+                    cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/SchoolField");
+                }
+                Uri imgUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                if (imgUri != null) {
+                    try (OutputStream os = getContentResolver().openOutputStream(imgUri)) {
+                        if (os != null) os.write(bytes);
+                    }
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("image/png");
+                    share.putExtra(Intent.EXTRA_STREAM, imgUri);
+                    if (caption != null && !caption.isEmpty()) share.putExtra(Intent.EXTRA_TEXT, caption);
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(share, "Share Result Image"));
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
         }
     }
 
