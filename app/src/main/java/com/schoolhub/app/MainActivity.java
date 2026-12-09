@@ -217,6 +217,28 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void printPageWithSize(final String jobName, final String paperSize) {
+            runOnUiThread(() -> {
+                try {
+                    PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                    if (pm != null && webView != null) {
+                        String title = (jobName != null && !jobName.trim().isEmpty()) ? jobName : getString(R.string.app_name);
+                        PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter(title);
+                        PrintAttributes.Builder pb = new PrintAttributes.Builder();
+                        String sz = paperSize != null ? paperSize.toLowerCase() : "a4";
+                        if (sz.contains("58")) pb.setMediaSize(new PrintAttributes.MediaSize("THERMAL_58", "58mm Thermal", 2283, 11000));
+                        else if (sz.contains("80")) pb.setMediaSize(new PrintAttributes.MediaSize("THERMAL_80", "80mm Thermal", 3150, 11000));
+                        else if (sz.contains("a5")) pb.setMediaSize(PrintAttributes.MediaSize.ISO_A5);
+                        else pb.setMediaSize(PrintAttributes.MediaSize.ISO_A4);
+                        pm.print(title, adapter, pb.build());
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Print error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void shareImage(String dataUrl, String caption) {
             try {
                 String clean = dataUrl.contains(",") ? dataUrl.substring(dataUrl.indexOf(",") + 1) : dataUrl;
