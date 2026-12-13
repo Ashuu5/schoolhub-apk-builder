@@ -38,6 +38,8 @@ public class MainActivity extends Activity {
     private static final int NOTIF_PERM_REQ = 1002;
     private PermissionRequest pendingWebPermission;
     private static final int AUDIO_PERM_REQ = 1003;
+    private static final int SAVE_FILE_REQ = 1004;
+    private byte[] pendingSaveBytes;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
