@@ -139,17 +139,24 @@ public class MainActivity extends Activity {
             }
        });
 
-        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+       webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
             if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-                DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
-                String fileName = URLUtil.guessFileName(url, contentDisposition, mimetype);
-                req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
-                DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-                if (dm != null) dm.enqueue(req);
-                Toast.makeText(this, "Downloading " + fileName, Toast.LENGTH_SHORT).show();
-            } else if (url != null && url.startsWith("data:")) {
                 String fn = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                String uHost = Uri.parse(url).getHost();
+                if (portalHost != null && uHost != null && uHost.equalsIgnoreCase(portalHost) && !fn.toLowerCase().endsWith(".apk")) {
+                    String safeFn = fn.replace("'", "");
+                    String safeMime = (mimetype != null ? mimetype : "application/octet-stream").replace("'", "");
+                    String js = "(function(){fetch('" + url.replace("'", "") + "').then(function(r){return r.blob();}).then(function(b){var fr=new FileReader();fr.onloadend=function(){window.Android.saveBase64File('" + safeFn + "',b.type||'" + safeMime + "',fr.result);};fr.readAsDataURL(b);});})();";
+                    webView.evaluateJavascript(js, null);
+                } else {
+                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fn);
+                    DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                    if (dm != null) dm.enqueue(req);
+                    Toast.makeText(this, "Downloading " + fn, Toast.LENGTH_SHORT).show();
+                }
+            } else if (url != null && url.startsWith("data:")) {         String fn = URLUtil.guessFileName(url, contentDisposition, mimetype);
                 saveBase64ToDownloads(fn, mimetype != null ? mimetype : "application/octet-stream", url);
             } else if (url != null && url.startsWith("blob:")) {
                 String fn = URLUtil.guessFileName(url, contentDisposition, mimetype);
