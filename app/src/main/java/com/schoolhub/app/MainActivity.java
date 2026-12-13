@@ -168,37 +168,29 @@ public class MainActivity extends Activity {
         webView.loadUrl(portalUrl);
     }
 
-    private void saveBase64ToDownloads(String fileName, String mimeType, String dataUrl) {
+   private void saveBase64ToDownloads(String fileName, String mimeType, String dataUrl) {
         try {
             String clean = dataUrl.contains(",") ? dataUrl.substring(dataUrl.indexOf(",") + 1) : dataUrl;
-            byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
-            if (fileName == null || fileName.trim().isEmpty()) fileName = "SchoolField_" + System.currentTimeMillis();
-            if (Build.VERSION.SDK_INT >= 29) {
-                ContentValues cv = new ContentValues();
-                cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
-                cv.put(MediaStore.Downloads.MIME_TYPE, mimeType);
-                cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                if (uri != null) {
-                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-                        if (os != null) os.write(bytes);
-                    }
+            final byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
+            final String fn = (fileName == null || fileName.trim().isEmpty()) ? ("SchoolField_" + System.currentTimeMillis()) : fileName.trim();
+            final String mt = (mimeType != null && !mimeType.trim().isEmpty()) ? mimeType.trim() : "*/*";
+            runOnUiThread(() -> {
+                try {
+                    pendingSaveBytes = bytes;
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType(mt);
+                    intent.putExtra(Intent.EXTRA_TITLE, fn);
+                    startActivityForResult(intent, SAVE_FILE_REQ);
+                } catch (Exception ex) {
+                    pendingSaveBytes = null;
+                    Toast.makeText(this, "Cannot open file picker: " + ex.getMessage(), Toast.LENGTH_SHORT).show();
                 }
-            } else {
-                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                if (!dir.exists()) dir.mkdirs();
-                File out = new File(dir, fileName);
-                try (FileOutputStream fos = new FileOutputStream(out)) {
-                    fos.write(bytes);
-                }
-            }
-            final String savedName = fileName;
-            runOnUiThread(() -> Toast.makeText(this, "Saved to Downloads: " + savedName, Toast.LENGTH_LONG).show());
+            });
         } catch (Exception e) {
             runOnUiThread(() -> Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
         }
     }
-
     public class AndroidBridge {
         @JavascriptInterface
         public void registerPush(String role, String schoolSlug, String userKey) {
