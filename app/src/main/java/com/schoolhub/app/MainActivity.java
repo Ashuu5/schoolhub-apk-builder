@@ -168,8 +168,9 @@ public class MainActivity extends Activity {
         });
 
         SharedPreferences sp = getSharedPreferences("sf_push", MODE_PRIVATE);
-        if (!sp.getString("role", "").isEmpty()) {
+       if (!sp.getString("role", "").isEmpty()) {
             AlertJobService.schedule(this);
+            AlertLiveService.start(this);
         }
 
         webView.loadUrl(portalUrl);
@@ -211,6 +212,7 @@ public class MainActivity extends Activity {
                 .putString("user_key", userKey != null ? userKey : "")
                 .apply();
             AlertJobService.schedule(MainActivity.this);
+            AlertLiveService.start(MainActivity.this);
         }
 
         @JavascriptInterface
