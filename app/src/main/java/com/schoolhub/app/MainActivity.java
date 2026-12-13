@@ -17,6 +17,7 @@ import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
@@ -35,6 +36,8 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQ = 1001;
     private static final int NOTIF_PERM_REQ = 1002;
+    private PermissionRequest pendingWebPermission;
+    private static final int AUDIO_PERM_REQ = 1003;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,6 +65,7 @@ public class MainActivity extends Activity {
         ws.setAllowContentAccess(true);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
@@ -107,7 +111,31 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
-        });
+
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    String[] res = request.getResources();
+                    boolean wantsAudio = false;
+                    for (String r : res) {
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) wantsAudio = true;
+                    }
+                    if (wantsAudio) {
+                        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) {
+                            if (pendingWebPermission != null) {
+                                try { pendingWebPermission.deny(); } catch (Exception ignored) {}
+                            }
+                            pendingWebPermission = request;
+                            requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, AUDIO_PERM_REQ);
+                        } else {
+                            request.grant(res);
+                        }
+                    } else {
+                        request.deny();
+                    }
+                });
+            }
+       });
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
             if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
@@ -276,7 +304,19 @@ public class MainActivity extends Activity {
             filePathCallback = null;
         }
     }
-
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AUDIO_PERM_REQ && pendingWebPermission != null) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                pendingWebPermission.grant(pendingWebPermission.getResources());
+            } else {
+                pendingWebPermission.deny();
+                Toast.makeText(this, "Microphone permission denied", Toast.LENGTH_SHORT).show();
+            }
+            pendingWebPermission = null;
+        }
+    }
     @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
