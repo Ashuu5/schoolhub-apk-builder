@@ -305,18 +305,19 @@ public class MainActivity extends Activity {
             Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
             filePathCallback.onReceiveValue(results);
             filePathCallback = null;
-        } else if (requestCode == SAVE_FILE_REQ) {
+      } else if (requestCode == SAVE_FILE_REQ) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null && pendingSaveBytes != null) {
-                try (OutputStream os = getContentResolver().openOutputStream(data.getData())) {
+                Uri uri = data.getData();
+                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
                     if (os != null) os.write(pendingSaveBytes);
-                    Toast.makeText(this, "File saved!", Toast.LENGTH_LONG).show();
+                    String pathHint = uri.getLastPathSegment() != null ? uri.getLastPathSegment() : "Selected Folder";
+                    Toast.makeText(this, "Saved: " + pathHint, Toast.LENGTH_LONG).show();
                 } catch (Exception e) {
                     Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                 }
             }
             pendingSaveBytes = null;
-        }
-    }    @Override
+        }    }    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == AUDIO_PERM_REQ && pendingWebPermission != null) {
