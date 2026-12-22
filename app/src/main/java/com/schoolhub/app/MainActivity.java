@@ -176,30 +176,37 @@ public class MainActivity extends Activity {
         webView.loadUrl(portalUrl);
     }
 
-   private void saveBase64ToDownloads(String fileName, String mimeType, String dataUrl) {
+  private void saveBase64ToDownloads(String fileName, String mimeType, String dataUrl) {
         try {
             String clean = dataUrl.contains(",") ? dataUrl.substring(dataUrl.indexOf(",") + 1) : dataUrl;
             final byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
             final String fn = (fileName == null || fileName.trim().isEmpty()) ? ("SchoolField_" + System.currentTimeMillis()) : fileName.trim();
             final String mt = (mimeType != null && !mimeType.trim().isEmpty()) ? mimeType.trim() : "*/*";
             runOnUiThread(() -> {
+                pendingSaveBytes = bytes;
                 try {
-                    pendingSaveBytes = bytes;
                     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
                     intent.setType(mt);
                     intent.putExtra(Intent.EXTRA_TITLE, fn);
                     startActivityForResult(intent, SAVE_FILE_REQ);
                 } catch (Exception ex) {
-                    pendingSaveBytes = null;
-                    Toast.makeText(this, "Cannot open file picker: " + ex.getMessage(), Toast.LENGTH_SHORT).show();
+                    try {
+                        Intent fallback = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                        fallback.setType("*/*");
+                        fallback.putExtra(Intent.EXTRA_TITLE, fn);
+                        startActivityForResult(fallback, SAVE_FILE_REQ);
+                    } catch (Exception ex2) {
+                        pendingSaveBytes = null;
+                        Toast.makeText(this, "Cannot open file picker: " + ex2.getMessage(), Toast.LENGTH_SHORT).show();
+                    }
                 }
             });
         } catch (Exception e) {
             runOnUiThread(() -> Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
         }
-    }
-    public class AndroidBridge {
+    }    public class AndroidBridge {
         @JavascriptInterface
         public void registerPush(String role, String schoolSlug, String userKey) {
             String rawPortal = getString(R.string.portal_url);
