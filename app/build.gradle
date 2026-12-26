@@ -10,10 +10,9 @@ android {
         applicationId project.findProperty('APP_ID') ?: 'com.schoolhub.app'
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode (project.findProperty('VER_CODE') ?: '1').toInteger()
+        versionName (project.findProperty('VER_NAME') ?: '1.0')
     }
-
     signingConfigs {
         release {
             storeFile file(System.getenv("KEYSTORE_PATH") ?: "release.keystore")
