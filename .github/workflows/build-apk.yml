@@ -148,23 +148,29 @@ jobs:
           print(f"Configured: Name={name}, URL={start_url}, Pkg={pkg}, Base={portal}")
           EOF
 
-     - name: Setup Permanent Release Keystore
+      - name: Setup Permanent Release Keystore
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.KEYSTORE_PASS }}
           K_ALIAS: ${{ secrets.KEY_ALIAS }}
           K_PASS: ${{ secrets.KEY_PASS }}
         run: |
+          USE_KS_PASS="${KS_PASS:-schoolhub123}"
+          USE_K_ALIAS="${K_ALIAS:-schoolhub}"
+          USE_K_PASS="${K_PASS:-schoolhub123}"
           if [ -n "$KS_B64" ]; then
             echo "$KS_B64" | tr -d '\n\r ' | base64 -d > app/release.keystore
             echo "✅ Loaded permanent keystore from GitHub Secrets"
           else
             echo "⚠️ ANDROID_KEYSTORE_B64 not set — generating temporary keystore"
             keytool -genkeypair -v -keystore app/release.keystore \
-              -alias "${K_ALIAS:-schoolhub}" -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "${KS_PASS:-schoolhub123}" -keypass "${K_PASS:-schoolhub123}" \
+              -alias "$USE_K_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$USE_KS_PASS" -keypass "$USE_K_PASS" \
               -dname "CN=SchoolHub, O=SchoolHub, C=PK"
           fi
+          echo "KEYSTORE_PASS=$USE_KS_PASS" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=$USE_K_ALIAS" >> "$GITHUB_ENV"
+          echo "KEY_PASS=$USE_K_PASS" >> "$GITHUB_ENV"
 
       - name: Setup Gradle 8.5
         run: |
@@ -173,11 +179,8 @@ jobs:
           echo "/opt/gradle-8.5/bin" >> $GITHUB_PATH
 
       - name: Assemble Release APK
-        env:
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS || 'schoolhub123' }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'schoolhub' }}
-          KEY_PASS: ${{ secrets.KEY_PASS || 'schoolhub123' }}
         run: gradle assembleRelease -PAPP_ID="${{ env.FINAL_PKG }}" -PVER_CODE="${{ github.run_number }}" -PVER_NAME="1.${{ github.run_number }}"
+
       - name: Rename APK
         run: |
           cp app/build/outputs/apk/release/app-release.apk "${{ env.FINAL_SLUG }}-school.apk"
