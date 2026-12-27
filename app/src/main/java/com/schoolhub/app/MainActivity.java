@@ -181,7 +181,62 @@ public class MainActivity extends Activity {
             AlertLiveService.start(this);
         }
 
+       apkReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context ctx, Intent intent) {
+                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                if (id != -1 && id == pendingApkDownloadId) {
+                    pendingApkDownloadId = -1;
+                    DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                    if (dm == null) return;
+                    DownloadManager.Query q = new DownloadManager.Query().setFilterById(id);
+                    try (Cursor c = dm.query(q)) {
+                        if (c != null && c.moveToFirst()) {
+                            int st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                            if (st == DownloadManager.STATUS_SUCCESSFUL) {
+                                Uri apkUri = dm.getUriForDownloadedFile(id);
+                                if (apkUri != null) launchApkInstall(apkUri);
+                            } else {
+                                Toast.makeText(MainActivity.this, "Update download failed", Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+        };
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(apkReceiver, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(apkReceiver, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE));
+        }
+
         webView.loadUrl(portalUrl);
+    }
+
+    private void launchApkInstall(Uri apkUri) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallUri = apkUri;
+            Intent pIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+            startActivityForResult(pIntent, INSTALL_PERM_REQ);
+            Toast.makeText(this, "Allow install permission to update app", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            Intent inst = new Intent(Intent.ACTION_VIEW);
+            inst.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            inst.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(inst);
+        } catch (Exception e) {
+            Toast.makeText(this, "Install error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (apkReceiver != null) {
+            try { unregisterReceiver(apkReceiver); } catch (Exception ignored) {}
+        }
+        super.onDestroy();
     }
 
   private void saveBase64ToDownloads(String fileName, String mimeType, String dataUrl) {
@@ -241,11 +296,31 @@ public class MainActivity extends Activity {
             );
         }
 
-        @JavascriptInterface
+       @JavascriptInterface
         public void saveBase64File(String fileName, String mimeType, String dataUrl) {
             saveBase64ToDownloads(fileName, mimeType != null ? mimeType : "application/octet-stream", dataUrl);
         }
 
+        @JavascriptInterface
+        public void installApkUpdate(final String apkUrl) {
+            runOnUiThread(() -> {
+                try {
+                    File old = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "schoolfield_update.apk");
+                    if (old.exists()) old.delete();
+                    DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                    if (dm == null) return;
+                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(apkUrl));
+                    req.setTitle(getString(R.string.app_name) + " Update");
+                    req.setDescription("Downloading app update...");
+                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE);
+                    req.setDestinationInExternalFilesDir(MainActivity.this, Environment.DIRECTORY_DOWNLOADS, "schoolfield_update.apk");
+                    pendingApkDownloadId = dm.enqueue(req);
+                    Toast.makeText(MainActivity.this, "Downloading update...", Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Update error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
         @JavascriptInterface
         public void printPage(final String jobName) {
             runOnUiThread(() -> {
@@ -331,7 +406,13 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                 }
             }
-            pendingSaveBytes = null;
+           pendingSaveBytes = null;
+        } else if (requestCode == INSTALL_PERM_REQ) {
+            if (Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls() && pendingInstallUri != null) {
+                Uri u = pendingInstallUri;
+                pendingInstallUri = null;
+                launchApkInstall(u);
+            }
         }    }    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
